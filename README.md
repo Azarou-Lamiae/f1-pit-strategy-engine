@@ -58,7 +58,17 @@ The data does not show that SOFT is faster than HARD at equal wear, but teams cl
 
 
 
-\## Backtest on 2024 races
+\## Adaptive planner (MDP)
+
+`mdp.py` solves a finite-horizon Markov Decision Process by backward induction: at every lap, stay out or pit, and which compound.
+
+- **State**: lap, compound, tyre age, compounds used, track status (green / VSC / Safety Car), weather (dry / rain).
+- **Evaluation**: 500 simulated races, MDP against the fixed plan and two rivals: expected race time, worst 5%, standard deviation, average position.
+- **Interface**: new section in the Dash app, and `GET /mdp/{circuit}` in the API.
+
+**Everything about Safety Cars, VSC, rain, traffic and rivals is an assumption, not a measurement** (see `HYPOTHESES` in `mdp.py`). Traffic is only a random time penalty after a stop. Position and gaps are computed against two scripted rivals and do not influence the MDP's decisions.
+
+## Backtest on 2024 races
 
 
 
@@ -100,7 +110,7 @@ Full table: `results/backtest\_2024.csv`.
 
 \- \*\*The SOFT advantage is an assumption\*\*, not a measurement.
 
-\- Safety cars and noise are only in the notebook, not in the web interface.
+\- The backtest and the top recommendation ignore Safety Cars and rain; only the adaptive planner models them, and it has not been backtested.
 
 \- Jeddah, Monaco and Imola are excluded (wear estimate unusable, rain, cancelled).
 
@@ -167,6 +177,8 @@ Then open http://127.0.0.1:8000/docs. Example: `/recommandation/Austin?avance=-0
 api.py              FastAPI service + simulation engine
 
 app.py              Dash interface
+
+mdp.py              adaptive planner (MDP) and race simulation
 
 analysis.ipynb      data cleaning, wear model, Monte Carlo, backtest
 

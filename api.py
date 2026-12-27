@@ -82,3 +82,14 @@ def route_recommandation(circuit: str, avance: float = -0.2):
     if circuit not in usure.index:
         raise HTTPException(status_code=404, detail="Circuit inconnu")
     return recommander(circuit, avance)
+
+
+@app.get("/mdp/{circuit}")
+def route_mdp(circuit: str, tour: int = 1, pneu: str = "MEDIUM", age: int = 0,
+              deux_composes: bool = False, piste: str = "VERT", meteo: str = "SEC", avance: float = -0.2):
+    from mdp import conseil, PNEUS, PISTE, METEO   # import ici : mdp.py importe api.py
+    if circuit not in usure.index:
+        raise HTTPException(status_code=404, detail="Circuit inconnu")
+    if pneu not in PNEUS or piste not in PISTE or meteo not in METEO:
+        raise HTTPException(status_code=422, detail="pneu, piste ou météo inconnus")
+    return conseil(circuit, tour, pneu, age, deux_composes, piste, meteo, avance)

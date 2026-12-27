@@ -6,6 +6,7 @@ import plotly.graph_objects as go
 from dash import Dash, dcc, html, Input, Output
 
 from api import recommander, usure, perte, nb_tours
+from mdp import PNEUS, HYPOTHESES, conseil, evaluer, course_detaillee
 
 app = Dash(__name__)
 server = app.server  # utile plus tard pour Docker / déploiement
@@ -56,6 +57,46 @@ def barre(strategie, nom, fig):
         ))
 
 
+
+def curseur(ident, texte, valeur):
+    return html.Div([html.P(texte), dcc.Slider(
+        id=ident, min=0, max=1, step=0.05, value=valeur,
+        marks={0: "0 %", 0.5: "50 %", 1: "100 %"})])
+
+
+def liste(ident, options, valeur):
+    return dcc.Dropdown(id=ident, options=options, value=valeur, clearable=False)
+
+
+def section_mdp():
+    return html.Div([
+        html.H3("Planificateur adaptatif (MDP)", style={"marginTop": "40px"}),
+        html.P("Il redécide à chaque tour selon la Safety Car, la VSC et la pluie. Il utilise le circuit "
+               "et l'avance du SOFT choisis plus haut. Les probabilités, le trafic et les concurrents "
+               "sont des hypothèses."),
+        curseur("p_sc", "Probabilité d'une Safety Car dans la course", HYPOTHESES["p_sc"]),
+        curseur("p_vsc", "Probabilité d'une Virtual Safety Car", HYPOTHESES["p_vsc"]),
+        curseur("p_pluie", "Probabilité de pluie", HYPOTHESES["p_pluie"]),
+
+        html.H4("État actuel de la course"),
+        html.P("Tour"), dcc.Input(id="tour", type="number", min=1, value=25),
+        html.P("Âge du pneu (tours)"), dcc.Input(id="age", type="number", min=0, value=20),
+        html.P("Pneu"), liste("pneu", PNEUS, "MEDIUM"),
+        html.P("Piste"), liste("piste", ["VERT", "VSC", "SC"], "VERT"),
+        html.P("Météo"), liste("meteo", ["SEC", "PLUIE"], "SEC"),
+        dcc.Checklist(id="deux", options=[{"label": " deux composés secs déjà utilisés", "value": "oui"}], value=[]),
+        html.Div(id="conseil", style={"fontSize": "20px", "fontWeight": "bold", "marginTop": "12px"}),
+
+        html.H4("Évaluation sur 500 courses simulées"),
+        dcc.Loading(html.Div(id="evaluation")),
+
+        html.H4("Une course tour par tour (contre deux rivaux)"),
+        html.P("Numéro du scénario"), dcc.Input(id="graine", type="number", min=0, value=1),
+        dcc.Loading(html.Div([html.Div(id="arrets"),
+                              dcc.Graph(id="course", config={"displayModeBar": False})])),
+    ])
+
+
 app.layout = html.Div([
     html.H2("F1 Pit Strategy Engine"),
     html.P("À quel tour s'arrêter, avec quels pneus ? Modèle d'usure estimé sur la saison 2023, "
@@ -104,8 +145,9 @@ app.layout = html.Div([
         html.Li("Le poids d'essence, le trafic et la différence MEDIUM/HARD ne sont pas modélisés."),
         html.Li("Le modèle prédit souvent moins d'arrêts que les équipes (biais constaté en 2023 et 2024)."),
         html.Li("L'usure est probablement surestimée sur certains circuits (Spa notamment)."),
-        html.Li("Le modèle ne gère que 1 ou 2 arrêts, pas de pluie, pas de voiture de sécurité dans cet outil."),
+        html.Li("La recommandation du haut ne gère que 1 ou 2 arrêts, sans pluie ni Safety Car (voir le planificateur plus bas)."),
     ], style={"fontSize": "13px", "color": "#444"}),
+    section_mdp(),
 ], style={"maxWidth": "760px", "margin": "40px auto", "fontFamily": "sans-serif", "padding": "0 15px"})
 
 
@@ -137,6 +179,53 @@ def afficher(circuit, avance):
         plot_bgcolor="white",
     )
     return texte, style, infos, fig
+
+
+HASARDS = [Input("circuit", "value"), Input("avance", "value"), Input("p_sc", "value"),
+           Input("p_vsc", "value"), Input("p_pluie", "value")]
+
+
+@app.callback(Output("conseil", "children"), *HASARDS,
+              Input("tour", "value"), Input("age", "value"), Input("pneu", "value"),
+              Input("piste", "value"), Input("meteo", "value"), Input("deux", "value"))
+def afficher_conseil(circuit, avance, p_sc, p_vsc, p_pluie, tour, age, pneu, piste, meteo, deux):
+    if tour is None or age is None:
+        return "Renseigne le tour et l'âge du pneu."
+    r = conseil(circuit, tour, pneu, age, bool(deux), piste, meteo, round(float(avance), 1),
+                p_sc=p_sc, p_vsc=p_vsc, p_pluie=p_pluie)
+    return (f"Tour {r['tour']}/{r['tours_total']} · {pneu} de {r['age']} tours "
+            f"(perte d'usure {r['usure_s']} s/tour) : {r['action']}")
+
+
+@app.callback(Output("evaluation", "children"), *HASARDS)
+def afficher_evaluation(circuit, avance, p_sc, p_vsc, p_pluie):
+    r = evaluer(circuit, round(float(avance), 1), p_sc=p_sc, p_vsc=p_vsc, p_pluie=p_pluie)
+    noms = {"temps_total_min": "Temps final estimé (min)", "perte_moyenne_s": "Temps perdu moyen (s)",
+            "pire_5pct_s": "Seuil des 5 % pires cas (s)", "ecart_type_s": "Risque : écart-type (s)",
+            "position_moyenne": "Position moyenne (sur 3)"}
+    cellule = {"padding": "4px 10px", "textAlign": "left"}
+    lignes = [html.Tr([html.Th("", style=cellule), html.Th("MDP", style=cellule), html.Th("Plan fixe", style=cellule)])]
+    for k, nom in noms.items():
+        lignes.append(html.Tr([html.Td(nom, style=cellule), html.Td(r["MDP"][k], style=cellule),
+                               html.Td(r["Plan fixe"][k], style=cellule)]))
+    return [html.Table(lignes), html.P(f"Robustesse : le MDP fait au moins aussi bien que le plan fixe "
+                                       f"dans {r['mdp_au_moins_aussi_bon_pct']} % des courses.")]
+
+
+@app.callback(Output("arrets", "children"), Output("course", "figure"), *HASARDS, Input("graine", "value"))
+def afficher_course(circuit, avance, p_sc, p_vsc, p_pluie, graine):
+    r = course_detaillee(circuit, round(float(avance), 1), int(graine or 0),
+                         p_sc=p_sc, p_vsc=p_vsc, p_pluie=p_pluie)
+    d = pd.DataFrame(r["tours"])
+    fig = go.Figure(go.Scatter(
+        x=d["tour"], y=d["position"], mode="lines+markers", line_shape="hv",
+        customdata=d[["piste", "meteo", "ecart_devant_s", "ecart_derriere_s"]].fillna("-"),
+        hovertemplate="Tour %{x} · P%{y}<br>Piste %{customdata[0]} · %{customdata[1]}"
+                      "<br>Devant : %{customdata[2]} s<br>Derrière : %{customdata[3]} s<extra></extra>"))
+    fig.update_layout(height=250, xaxis_title="Tours", yaxis=dict(title="Position", autorange="reversed", dtick=1),
+                      margin=dict(l=10, r=10, t=10, b=40), plot_bgcolor="white")
+    arrets = ", ".join(f"tour {t} ({p})" for t, p in r["arrets"]) or "aucun"
+    return f"Arrêts du MDP : {arrets}", fig
 
 
 if __name__ == "__main__":
